@@ -1,0 +1,792 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Рисование Жестами Руки (С Пользовательскими Иконками)</title>
+    <!-- Подключение TensorFlow и MediaPipe Hands -->
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@3.13.0/dist/tf.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/hands.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/tailwindcss@3.4.1/lib/index.min.js"></script>
+    <!-- Шрифт Inter -->
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@100..900&display=swap');
+        
+        /* КРИТИЧЕСКОЕ ИЗМЕНЕНИЕ: Стили для полноэкранного режима с темными отступами */
+        html, body {
+            width: 100%;
+            height: 100%;
+            overflow: hidden; 
+            margin: 0;
+            padding: 0;
+        }
+        
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #111827; /* Темный фон для контраста (Отступов) */
+            display: flex;
+            align-items: center;
+            justify-content: center; /* Центрируем главный контейнер */
+            position: relative; 
+        }
+
+        /* ГЛАВНЫЙ КОНТЕЙНЕР: Занимает 96% экрана, создавая темный отступ */
+        #main-app-container {
+            position: relative; 
+            width: 96vw; 
+            height: 96vh; 
+            max-width: 100%;
+            max-height: 100%;
+            overflow: hidden; 
+            border-radius: 16px; /* Закругленные углы */
+            box-shadow: 0 0 50px rgba(0,0,0,0.8); /* Глубокая тень */
+            display: flex; 
+            justify-content: center;
+            align-items: center;
+        }
+        
+        /* Видео и холсты будут растянуты на весь ГЛАВНЫЙ контейнер */
+        #video-feed, .overlay-canvas {
+            width: 100%;
+            height: 100%;
+            object-fit: cover; 
+            display: block;
+        }
+        
+        /* Оба холста должны быть абсолютно позиционированы поверх видео */
+        #ink-canvas, #visualization-canvas {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+        }
+        #ink-canvas {
+            z-index: 10; 
+        }
+        #visualization-canvas {
+            z-index: 20; 
+        }
+
+        /* Панель управления АБСОЛЮТНО позиционирована внизу контейнера (поверх камеры) */
+        #controls-bar {
+            position: absolute; 
+            bottom: 0;
+            left: 0;
+            width: 100%;
+            z-index: 50; 
+            padding: 0.75rem 1rem; 
+            /* Темный, полупрозрачный стиль */
+            background-color: rgba(0, 0, 0, 0.4); 
+            backdrop-filter: blur(10px); /* Усилен эффект размытия */
+            box-shadow: 0 0px 30px rgba(0, 0, 0, 0.8);
+            display: flex;
+            justify-content: center; /* Центрируем элементы */
+            align-items: center;
+            border-bottom-left-radius: 16px; 
+            border-bottom-right-radius: 16px;
+        }
+
+        /* НОВЫЙ СТИЛЬ: Иконка-кнопка (единый размер и прозрачность) */
+        .icon-button {
+            width: 3.5rem; /* w-14 */
+            height: 3.5rem; /* h-14 */
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            border-radius: 50%; /* Круглая форма */
+            color: white; /* Белая иконка */
+            cursor: pointer;
+            /* Фон: полупрозрачный темный */
+            background-color: rgba(0, 0, 0, 0.3); 
+            border: 2px solid rgba(255, 255, 255, 0.1); /* Очень тонкая, незаметная рамка */
+            transition: all 0.2s ease-in-out;
+            box-shadow: 0 6px 10px -2px rgba(0, 0, 0, 0.5); 
+        }
+
+        .icon-button:hover {
+            background-color: rgba(0, 0, 0, 0.5);
+            border: 2px solid #3b82f6; /* Синяя подсветка при наведении */
+            transform: scale(1.05);
+            box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.5);
+        }
+        
+        /* Специфический стиль для кнопки ОЧИСТКИ (Красный акцент) */
+        #clear-button.icon-button {
+            background-color: rgba(185, 28, 28, 0.5); /* Красный полупрозрачный фон */
+            border: 2px solid rgba(239, 68, 68, 0.5); /* Полупрозрачная красная рамка */
+        }
+        #clear-button.icon-button:hover {
+             border: 2px solid #f87171; 
+             background-color: rgba(185, 28, 28, 0.7);
+        }
+        
+        /* ПОЗИЦИОНИРОВАНИЕ КНОПКИ СПРАВКИ */
+        #help-button {
+            position: absolute;
+            top: 1.5rem;
+            right: 1.5rem;
+            z-index: 60;
+        }
+
+        /* СТИЛИЗАЦИЯ ПОЛЗУНКА И КОНТРОЛОВ ЦВЕТА/РАЗМЕРА */
+        #color-size-controls {
+            /* Минималистичный, плавающий контейнер */
+            background-color: rgba(255, 255, 255, 0.1); 
+            backdrop-filter: blur(10px);
+            border-radius: 9999px; /* Полностью круглые углы */
+            padding: 0.5rem 1.5rem;
+            box-shadow: inset 0 0 10px rgba(0, 0, 0, 0.5);
+            margin: 0 2rem;
+            display: flex;
+            align-items: center;
+            gap: 1.5rem; 
+            color: white; 
+            font-weight: 500; 
+        }
+        
+        /* СТИЛИЗАЦИЯ ПИПЕТКИ ЦВЕТА */
+        .color-picker-input {
+            -webkit-appearance: none; 
+            appearance: none;
+            border: none;
+            padding: 0;
+            width: 2rem; 
+            height: 2rem; 
+            border-radius: 50%; 
+            cursor: pointer;
+            outline: none;
+            box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.5);
+            transition: all 0.15s ease-in-out;
+            vertical-align: middle; 
+        }
+
+        .color-picker-input::-webkit-color-swatch-wrapper {
+            padding: 0;
+        }
+        
+        .color-picker-input::-webkit-color-swatch {
+            border: none;
+            border-radius: 50%; 
+        }
+        
+        /* Стилизация ползунка */
+        input[type=range] {
+            -webkit-appearance: none; 
+            appearance: none;
+            background: transparent;
+            width: 100%;
+        }
+
+        /* Трек (линия) ползунка */
+        input[type=range]::-webkit-slider-runnable-track {
+            height: 6px;
+            background: rgba(255, 255, 255, 0.3); 
+            border-radius: 3px;
+        }
+        input[type=range]::-moz-range-track {
+            height: 6px;
+            background: rgba(255, 255, 255, 0.3);
+            border-radius: 3px;
+        }
+
+        /* Бегунок (ползунок) */
+        input[type=range]::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            appearance: none;
+            height: 16px;
+            width: 16px;
+            border-radius: 50%;
+            background: #3b82f6; 
+            cursor: pointer;
+            margin-top: -5px; 
+            box-shadow: 0 0 5px rgba(0, 0, 0, 0.5), 0 0 0 4px rgba(255, 255, 255, 0.1); 
+            transition: background 0.2s;
+        }
+        input[type=range]::-moz-range-thumb {
+            height: 16px;
+            width: 16px;
+            border-radius: 50%;
+            background: #3b82f6;
+            cursor: pointer;
+            border: none;
+            box-shadow: 0 0 5px rgba(0, 0, 0, 0.5), 0 0 0 4px rgba(255, 255, 255, 0.1);
+            transition: background 0.2s;
+        }
+
+        /* СТИЛИЗАЦИЯ МОДАЛЬНОГО ОКНА */
+        .modal {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background-color: rgba(0, 0, 0, 0.75); /* Затемнение фона */
+            backdrop-filter: blur(8px);
+            z-index: 100;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            transition: opacity 0.3s ease-in-out;
+        }
+        .modal.hidden {
+            display: none;
+            opacity: 0;
+        }
+        .modal-content {
+            background-color: #1f2937; /* Темный фон для модального окна */
+            color: white;
+            padding: 2rem;
+            border-radius: 12px;
+            width: 90%;
+            max-width: 500px;
+            box-shadow: 0 10px 25px rgba(0, 0, 0, 0.5);
+            position: relative;
+            transform: scale(0.95);
+            animation: modal-fade-in 0.3s forwards;
+        }
+        @keyframes modal-fade-in {
+            to {
+                transform: scale(1);
+                opacity: 1;
+            }
+        }
+        
+        .gesture-item {
+            display: flex;
+            align-items: center;
+            gap: 1.5rem;
+            margin-bottom: 1.5rem;
+            padding: 1rem;
+            border: 1px solid rgba(255, 255, 255, 0.1);
+            border-radius: 8px;
+            background-color: rgba(0, 0, 0, 0.1);
+        }
+        .gesture-description h3 {
+            font-size: 1.25rem;
+            font-weight: 700;
+        }
+        
+        /* --- ЦВЕТА ТЕКСТА (По запросу) --- */
+        /* Стиль для текста рисования (зеленый) */
+        .drawing-text-color {
+            color: #34d399; /* Светло-зеленый (emerald-400) */
+        }
+        /* Стиль для текста очистки (красный) */
+        .clear-text-color {
+            color: #f87171; /* Светло-красный (red-400) */
+        }
+        /* --- КОНЕЦ ЦВЕТОВ ТЕКСТА --- */
+
+        .gesture-description p {
+            font-size: 0.95rem;
+            color: #d1d5db;
+        }
+        
+        /* Стиль для изображения, чтобы оно хорошо выглядело рядом с текстом */
+        .gesture-image {
+            width: 80px; /* w-20 */
+            height: 80px; /* h-20 */
+            flex-shrink: 0;
+            object-fit: contain; /* Обеспечивает, что изображение не будет обрезано */
+            border-radius: 8px; /* Немного скругленные углы */
+            border: 2px solid rgba(255, 255, 255, 0.1); /* Тонкая рамка */
+            background-color: rgba(255, 255, 255, 0.05); /* Легкий фон для PNG */
+        }
+        
+        .close-button {
+            position: absolute;
+            top: 1rem;
+            right: 1rem;
+            font-size: 1.5rem;
+            font-weight: bold;
+            color: #e5e7eb;
+            cursor: pointer;
+            padding: 0.5rem;
+            line-height: 1;
+        }
+        
+        /* Класс clear-placeholder удален, так как теперь используются img теги */
+    </style>
+</head>
+<body>
+
+    <div id="main-app-container">
+        
+        <video id="video-feed" autoplay muted></video>
+        <!-- Холст для постоянных чернил -->
+        <canvas id="ink-canvas" class="overlay-canvas"></canvas>
+        <!-- Холст для временной визуализации руки -->
+        <canvas id="visualization-canvas" class="overlay-canvas"></canvas>
+
+        <!-- Кнопка справки (топ-право) -->
+        <button id="help-button" class="icon-button">
+            <!-- SVG: Information Circle -->
+            <svg xmlns="http://www.w3.org/2000/svg" class="h-8 w-8" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+            </svg>
+        </button>
+
+        <!-- Модальное окно с жестами -->
+        <div id="gesture-modal" class="modal hidden">
+            <div class="modal-content">
+                <span class="close-button" id="close-modal-button">&times;</span>
+                <h2 class="text-2xl font-bold mb-6 text-center text-blue-400">Справочник по Жестам</h2>
+
+                <!-- Жест: Рисование (Щепотка) -->
+                <div class="gesture-item">
+                    <!-- ИКОНКА РИСОВАНИЯ: Ссылка на Draw.png -->
+                    <img 
+                        src="Draw.png" 
+                        alt="Жест рисования (Щепотка)" 
+                        class="gesture-image" 
+                        onerror="this.onerror=null; this.src='https://placehold.co/80x80/166534/FFF?text=Draw';"
+                    >
+
+                    <div class="gesture-description">
+                        <!-- ПРИМЕНЕНИЕ ЗЕЛЕНОГО ЦВЕТА -->
+                        <h3 class="drawing-text-color">Рисование / Drawing ✏️</h3>
+                        <p>Сомкните большой и указательный пальцы (жест "щепотка"). Рисуйте, перемещая указательный палец по камере.</p>
+                    </div>
+                </div>
+
+                <!-- Жест: Очистка (Дизлайк) -->
+                <div class="gesture-item">
+                    <!-- ИКОНКА ОЧИСТКИ: Ссылка на Clear.png -->
+                     <img 
+                        src="Clear.png" 
+                        alt="Жест очистки (Дизлайк)" 
+                        class="gesture-image" 
+                        onerror="this.onerror=null; this.src='https://placehold.co/80x80/991B1B/FFF?text=Clear';"
+                    >
+                    
+                    <div class="gesture-description">
+                        <!-- ПРИМЕНЕНИЕ КРАСНОГО ЦВЕТА -->
+                        <h3 class="clear-text-color">Очистка / Clear 🗑️</h3>
+                        <p>Сожмите пальцы в кулак и опустите большой палец вниз (жест "дизлайк"). Это немедленно очистит весь холст.</p>
+                    </div>
+                </div>
+
+                <p class="text-sm text-center mt-6 text-gray-400">Убедитесь, что ваша рука хорошо освещена и полностью видна в кадре.</p>
+            </div>
+        </div>
+
+        <!-- Панель управления -->
+        <div id="controls-bar">
+            
+            <!-- 1. Кнопка "Стереть" (Иконка) -->
+            <button id="clear-button" class="icon-button">
+                <!-- SVG: Корзина -->
+                <svg xmlns="http://www.w3.org/2000/svg" class="h-8 w-8" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+                </svg>
+            </button>
+            
+            <!-- 2. Элементы управления размером и цветом -->
+            <div id="color-size-controls">
+                
+                <!-- Блок выбора цвета -->
+                <div class="flex items-center space-x-2">
+                    <span class="text-sm font-medium">Цвет:</span>
+                    <input type="color" id="color-picker" class="color-picker-input">
+                </div>
+
+                <!-- Блок ползунка размера -->
+                <div class="flex items-center space-x-3 w-40 sm:w-64">
+                    <span class="text-sm font-medium">Ширина:</span>
+                    <input type="range" id="brush-size-slider" min="4" max="50" class="w-full">
+                    <span id="brush-size-value" class="font-semibold text-blue-300 w-6 text-right text-base"></span>
+                </div>
+            </div>
+
+        </div>
+        
+    </div>
+
+    <script type="module">
+        // --- ПЕРЕМЕННЫЕ И НАСТРОЙКИ ---
+
+        const video = document.getElementById('video-feed');
+        const inkCanvas = document.getElementById('ink-canvas');
+        const visCanvas = document.getElementById('visualization-canvas');
+        const mainAppContainer = document.getElementById('main-app-container');
+        const inkCtx = inkCanvas.getContext('2d');
+        const visCtx = visCanvas.getContext('2d');
+        const clearButton = document.getElementById('clear-button');
+        const colorPicker = document.getElementById('color-picker');
+        const brushSizeSlider = document.getElementById('brush-size-slider');
+        const brushSizeValue = document.getElementById('brush-size-value');
+        
+        // Переменные для модального окна
+        const helpButton = document.getElementById('help-button');
+        const gestureModal = document.getElementById('gesture-modal');
+        const closeModalButton = document.getElementById('close-modal-button');
+
+        // Переменные для состояния рисования
+        let isDrawing = false;
+        let lastPoint = null;
+        let isSetup = false;
+        
+        // --- Настройки по умолчанию (ЕДИНСТВЕННЫЙ ИСТОЧНИК ПРАВДЫ) ---
+        const DEFAULT_COLOR = '#FFFFFF'; 
+        const DEFAULT_WIDTH = 6; 
+
+        // --- Константы для жестов и сглаживания ---
+        const SMOOTHING_BUFFER_SIZE = 5; 
+        const PINCH_THRESHOLD = 70; 
+        const THUMBS_DOWN_Y_OFFSET_PIXELS = 100; 
+        const CURL_THRESHOLD_PX = 80; 
+        const COOLDOWN_TIME_MS = 1500;
+        let isClearCooldown = false;
+
+        let indexBuffer = [];
+        let thumbBuffer = [];
+        
+        const VIS_COLOR = '#4299e1'; 
+        const LANDMARK_RADIUS = 12; 
+        const FINGERTIPS = [4, 8, 12, 16, 20]; 
+        const CONNECTIONS = [
+            [4, 3], [3, 2], [2, 1], [1, 0], [8, 7], [7, 6], [6, 5],
+            [12, 11], [11, 10], [10, 9], [16, 15], [15, 14], [14, 13],
+            [20, 19], [19, 18], [18, 17], [0, 5], [5, 9], [9, 13], [13, 17], [17, 0]
+        ];
+        
+        // ------------------------------------
+        // 1. Логика синхронизации настроек
+        // ------------------------------------
+        
+        /** Единая функция для обновления всех элементов, связанных с настройками кисти. */
+        function syncDrawingSettings(color, width) {
+            // 1. Обновляем контекст рисования (КРИТИЧЕСКИ ВАЖНО)
+            inkCtx.strokeStyle = color;
+            inkCtx.lineWidth = width;
+            inkCtx.lineCap = 'round';
+            inkCtx.lineJoin = 'round';
+
+            // 2. Обновляем элементы управления UI
+            colorPicker.value = color;
+            brushSizeSlider.value = width;
+            brushSizeValue.textContent = width;
+        }
+
+        // ------------------------------------
+        // 2. Вспомогательные функции
+        // ------------------------------------
+
+        function getSmoothedPoint(x, y, buffer) {
+            buffer.push({ x, y });
+            if (buffer.length > SMOOTHING_BUFFER_SIZE) {
+                buffer.shift(); 
+            }
+
+            const total = buffer.length;
+            let sumX = 0;
+            let sumY = 0;
+            
+            for (const point of buffer) {
+                sumX += point.x;
+                sumY += point.y;
+            }
+
+            return {
+                x: sumX / total,
+                y: sumY / total
+            };
+        }
+
+        function getPixelDistance(p1, p2, width, height) {
+            const x1 = p1.x * width;
+            const y1 = p1.y * height;
+            const x2 = p2.x * width;
+            const y2 = p2.y * height;
+            return Math.sqrt(Math.pow(x2 - x1, 2) + Math.pow(y2 - y1, 2));
+        }
+
+        // ------------------------------------
+        // 3. Инициализация камеры и Canvas
+        // ------------------------------------
+        
+        /** Пересчет размеров холста при изменении размера окна. */
+        function resizeCanvas() {
+            // Устанавливаем размеры холстов по размеру контейнера
+            inkCanvas.width = mainAppContainer.clientWidth;
+            inkCanvas.height = mainAppContainer.clientHeight;
+            visCanvas.width = mainAppContainer.clientWidth;
+            visCanvas.height = mainAppContainer.clientHeight;
+
+            // Восстанавливаем настройки контекста после изменения размеров
+            syncDrawingSettings(colorPicker.value, parseInt(brushSizeSlider.value));
+        }
+        window.addEventListener('resize', resizeCanvas);
+
+
+        /** Запускает камеру и инициализирует MediaPipe. */
+        async function setupCamera() {
+            
+            try {
+                const stream = await navigator.mediaDevices.getUserMedia({
+                    video: { facingMode: "user" }
+                });
+
+                video.srcObject = stream;
+                video.onloadedmetadata = () => {
+                    video.play();
+                    
+                    resizeCanvas(); 
+
+                    if (!isSetup) {
+                        setupHandTracking();
+                        isSetup = true;
+                    }
+                };
+            } catch (error) {
+                console.error('Ошибка доступа к камере:', error);
+                // Уведомления удалены, только вывод в консоль
+            }
+        }
+
+        // ------------------------------------
+        // 4. Логика MediaPipe Hands и Рисование
+        // ------------------------------------
+        
+        /** Инициализация и запуск модели отслеживания рук. */
+        function setupHandTracking() {
+            const hands = new Hands({
+                locateFile: (file) => {
+                    return `https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/${file}`;
+                }
+            });
+
+            hands.setOptions({
+                maxNumHands: 1, 
+                modelComplexity: 1, 
+                minDetectionConfidence: 0.5, 
+                minTrackingConfidence: 0.5
+            });
+
+            hands.onResults(onResults);
+
+            async function sendToMediaPipe() {
+                if (!video.videoWidth) {
+                    requestAnimationFrame(sendToMediaPipe);
+                    return;
+                }
+                
+                // Зеркальное отображение для удобства
+                visCanvas.style.transform = "scaleX(-1)"; 
+                inkCanvas.style.transform = "scaleX(-1)"; 
+                video.style.transform = "scaleX(-1)"; 
+                
+                await hands.send({ image: video });
+                requestAnimationFrame(sendToMediaPipe);
+            }
+
+            video.addEventListener('loadeddata', () => {
+                sendToMediaPipe();
+            });
+        }
+
+        /** Отрисовывает скелет руки на холсте визуализации. */
+        function drawHandVisualization(landmarks, drawColor = VIS_COLOR) {
+            visCtx.clearRect(0, 0, visCanvas.width, visCanvas.height);
+            
+            // Настройки стиля для скелета
+            visCtx.strokeStyle = drawColor;
+            visCtx.lineWidth = 4;
+            visCtx.lineCap = 'round';
+            visCtx.lineJoin = 'round';
+            visCtx.shadowColor = drawColor;
+            visCtx.shadowBlur = 8; // Эффект свечения
+
+            // Рисуем соединения (кости)
+            visCtx.beginPath();
+            for (const [start, end] of CONNECTIONS) {
+                const startX = landmarks[start].x * visCanvas.width;
+                const startY = landmarks[start].y * visCanvas.height;
+                const endX = landmarks[end].x * visCanvas.width;
+                const endY = landmarks[end].y * visCanvas.height;
+
+                visCtx.moveTo(startX, startY);
+                visCtx.lineTo(endX, endY);
+            }
+            visCtx.stroke();
+
+            // Рисуем маркеры (суставы)
+            visCtx.shadowBlur = 4; // Меньшее свечение для точек
+            for (let i = 0; i < landmarks.length; i++) {
+                const landmark = landmarks[i];
+                const x = landmark.x * visCanvas.width;
+                const y = landmark.y * visCanvas.height;
+                
+                const radius = 6; // Более унифицированный размер суставов
+                const color = FINGERTIPS.includes(i) ? drawColor : VIS_COLOR;
+
+                visCtx.fillStyle = color;
+                
+                visCtx.beginPath();
+                visCtx.arc(x, y, radius, 0, 2 * Math.PI); 
+                visCtx.fill();
+            }
+            
+            visCtx.shadowBlur = 0; // Сброс тени, чтобы не влиять на чернила
+        }
+
+        function onResults(results) {
+            if (!results.multiHandLandmarks || results.multiHandLandmarks.length === 0) {
+                isDrawing = false;
+                lastPoint = null;
+                indexBuffer = []; 
+                thumbBuffer = []; 
+                visCtx.clearRect(0, 0, visCanvas.width, visCanvas.height);
+                return;
+            }
+
+            const landmarks = results.multiHandLandmarks[0];
+            
+            // --- 1. Обработка координат для жестов ---
+            const thumbTip = landmarks[4]; 
+            const indexTip = landmarks[8]; 
+            const middleTip = landmarks[12];
+            const middleBase = landmarks[9];
+            const ringTip = landmarks[16];
+            const ringBase = landmarks[13];
+            const pinkyTip = landmarks[20];
+            const pinkyBase = landmarks[17];
+            
+            const xIndexRaw = indexTip.x * inkCanvas.width;
+            const yIndexRaw = indexTip.y * inkCanvas.height;
+            const xThumbRaw = thumbTip.x * inkCanvas.width;
+            const yThumbRaw = thumbTip.y * inkCanvas.height;
+
+            const smoothedIndex = getSmoothedPoint(xIndexRaw, yIndexRaw, indexBuffer);
+            const smoothedThumb = getSmoothedPoint(xThumbRaw, yThumbRaw, thumbBuffer);
+
+            const xDraw = smoothedIndex.x;
+            const yDraw = smoothedIndex.y;
+
+            const distanceSmoothed = Math.sqrt(Math.pow(xDraw - smoothedThumb.x, 2) + Math.pow(yDraw - smoothedThumb.y, 2));
+
+
+            // --- 2. Логика Рисования (Приоритет: Щепотка) ---
+            if (distanceSmoothed < PINCH_THRESHOLD) {
+                isDrawing = true;
+                
+                drawHandVisualization(landmarks, '#4ADE80'); // Зеленый цвет для рисования
+                
+                if (!lastPoint) {
+                    lastPoint = { x: xDraw, y: yDraw }; 
+                } else {
+                    inkCtx.beginPath();
+                    inkCtx.moveTo(lastPoint.x, lastPoint.y);
+                    inkCtx.lineTo(xDraw, yDraw);
+                    inkCtx.stroke();
+                    
+                    lastPoint = { x: xDraw, y: yDraw };
+                }
+                
+                return;
+
+            } else {
+                isDrawing = false;
+                lastPoint = null;
+                drawHandVisualization(landmarks); // Стандартная визуализация
+
+                // --- 3. Логика Стирания (ДИЗЛАЙК) ---
+                
+                // Проверяем, опущен ли большой палец (координата Y кончика ниже, чем Y кончика указательного пальца + порог)
+                const isThumbLow = yThumbRaw > yIndexRaw + THUMBS_DOWN_Y_OFFSET_PIXELS; 
+
+                // Проверяем, свернуты ли остальные пальцы (расстояние от кончика до основания мало)
+                const middleDist = getPixelDistance(middleTip, middleBase, inkCanvas.width, inkCanvas.height);
+                const ringDist = getPixelDistance(ringTip, ringBase, inkCanvas.width, inkCanvas.height);
+                const pinkyDist = getPixelDistance(pinkyTip, pinkyBase, inkCanvas.width, inkCanvas.height);
+
+                const areFingersCurled = middleDist < CURL_THRESHOLD_PX && 
+                                         ringDist < CURL_THRESHOLD_PX && 
+                                         pinkyDist < CURL_THRESHOLD_PX;
+                
+                const isThumbsDownGesture = isThumbLow && areFingersCurled;
+
+
+                if (!isClearCooldown && isThumbsDownGesture) {
+                    clearCanvas(true);
+
+                    // Устанавливаем кулдаун
+                    isClearCooldown = true;
+                    setTimeout(() => {
+                        isClearCooldown = false;
+                    }, COOLDOWN_TIME_MS);
+                    
+                    // Визуальный эффект
+                    drawHandVisualization(landmarks, '#EF4444');
+                    // Дополнительная красная обводка вокруг большого пальца
+                    visCtx.strokeStyle = '#EF4444'; 
+                    visCtx.lineWidth = 8;
+                    visCtx.beginPath();
+                    visCtx.arc(xThumbRaw, yThumbRaw, LANDMARK_RADIUS * 1.5, 0, 2 * Math.PI); 
+                    visCtx.stroke();
+                } 
+            }
+        }
+
+        /** Очищает холст для рисования. */
+        function clearCanvas(resetCooldown = true) {
+            inkCtx.clearRect(0, 0, inkCanvas.width, inkCanvas.height);
+            visCtx.clearRect(0, 0, visCanvas.width, visCanvas.height); 
+            
+            if (resetCooldown) {
+                indexBuffer = []; 
+                thumbBuffer = [];
+            }
+        }
+
+        // ------------------------------------
+        // 5. Логика модального окна и Обработчики событий
+        // ------------------------------------
+
+        function toggleHelpModal() {
+            gestureModal.classList.toggle('hidden');
+        }
+
+        clearButton.addEventListener('click', () => clearCanvas(true));
+
+        colorPicker.addEventListener('input', (e) => {
+            const newColor = e.target.value;
+            const currentWidth = inkCtx.lineWidth; 
+            syncDrawingSettings(newColor, currentWidth);
+        });
+
+        brushSizeSlider.addEventListener('input', (e) => {
+            const newWidth = parseInt(e.target.value);
+            const currentColor = inkCtx.strokeStyle; 
+            syncDrawingSettings(currentColor, newWidth);
+        });
+        
+        // Обработчики для модального окна
+        helpButton.addEventListener('click', toggleHelpModal);
+        closeModalButton.addEventListener('click', toggleHelpModal);
+        // Закрытие по клику вне контента или по ESC
+        gestureModal.addEventListener('click', (e) => {
+            if (e.target === gestureModal) {
+                toggleHelpModal();
+            }
+        });
+        document.addEventListener('keydown', (e) => {
+            if (e.key === 'Escape' && !gestureModal.classList.contains('hidden')) {
+                toggleHelpModal();
+            }
+        });
+
+
+        // ------------------------------------
+        // ЗАПУСК ПРИЛОЖЕНИЯ
+        // ------------------------------------
+        
+        // 1. Принудительная установка дефолтов перед запуском камеры
+        syncDrawingSettings(DEFAULT_COLOR, DEFAULT_WIDTH);
+        
+        // 2. Запуск камеры
+        setupCamera();
+    </script>
+</body>
+</html>
